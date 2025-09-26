@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jira Ticket Debugger</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .input-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        input[type="text"] {
+            width: 300px;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        button {
+            background-color: #0052cc;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-left: 10px;
+        }
+        button:hover {
+            background-color: #0043a8;
+        }
+        .loading {
+            display: none;
+            color: #666;
+            margin-left: 10px;
+        }
+        .results {
+            margin-top: 20px;
+        }
+        .tabs {
+            border-bottom: 1px solid #ddd;
+            margin-bottom: 15px;
+        }
+        .tab-button {
+            background: none;
+            border: none;
+            padding: 10px 15px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            margin-right: 5px;
+        }
+        .tab-button.active {
+            border-bottom-color: #0052cc;
+            color: #0052cc;
+        }
+        .tab-content {
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .json-viewer {
+            background-color: #f8f9fa;
+            border: 1px solid #e9ecef;
+            border-radius: 4px;
+            padding: 15px;
+            font-family: 'Courier New', monospace;
+            white-space: pre-wrap;
+            overflow-x: auto;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+        .processed-info {
+            background-color: #f8f9fa;
+            border: 1px solid #e9ecef;
+            border-radius: 4px;
+            padding: 15px;
+        }
+        .info-item {
+            margin-bottom: 10px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #eee;
+        }
+        .info-label {
+            font-weight: bold;
+            color: #333;
+        }
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            padding: 10px;
+            border-radius: 4px;
+            border: 1px solid #f5c6cb;
+        }
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            padding: 10px;
+            border-radius: 4px;
+            border: 1px solid #c3e6cb;
+        }
+        .comments-section {
+            margin-top: 15px;
+            border: 1px solid #e9ecef;
+            border-radius: 4px;
+            background-color: #f8f9fa;
+        }
+        .comment-item {
+            padding: 15px;
+            border-bottom: 1px solid #e9ecef;
+            background-color: white;
+            margin: 5px;
+            border-radius: 4px;
+        }
+        .comment-item:last-child {
+            border-bottom: none;
+        }
+        .comment-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        .comment-date {
+            color: #666;
+            font-size: 12px;
+        }
+        .comment-body {
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+        .no-comments {
+            padding: 15px;
+            color: #666;
+            font-style: italic;
+        }
+        .team-ticket-item {
+            background-color: white;
+            border: 1px solid #e9ecef;
+            border-radius: 4px;
+            padding: 15px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .team-ticket-item:hover {
+            background-color: #f8f9fa;
+        }
+        .ticket-key {
+            font-weight: bold;
+            color: #0052cc;
+            margin-bottom: 5px;
+        }
+        .ticket-summary {
+            margin-bottom: 5px;
+            line-height: 1.4;
+        }
+        .ticket-meta {
+            font-size: 12px;
+            color: #666;
+        }
+        .team-count {
+            background-color: #e9ecef;
+            color: #495057;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 12px;
+            margin-left: 5px;
+        }
+        #team-content .tab-content {
+            display: none;
+            margin-top: 15px;
+        }
+        #team-content .tab-content.active {
+            display: block;
+        }
+        #team-tabs {
+            border-bottom: 1px solid #ddd;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔍 Jira Ticket Debugger</h1>
+        <p>Enter a Jira issue key to fetch and debug the ticket data. Use browser DevTools (F12) to inspect the API responses.</p>
+        
+        <div class="input-group">
+            <label for="issueKey">Issue Key:</label>
+            <input type="text" id="issueKey" value="NIN-49482" placeholder="e.g., NIN-49482">
+            <button onclick="fetchTicket()">Fetch Single Ticket</button>
+            <button onclick="fetchRecentTickets()" style="background-color: #28a745;">Fetch Recent Tickets (Past 2 Days)</button>
+            <span class="loading" id="loading">Loading...</span>
+        </div>
+
+        <div class="results" id="results" style="display: none;">
+            <div class="tabs">
+                <button class="tab-button active" onclick="showTab('processed')">Processed Data</button>
+                <button class="tab-button" onclick="showTab('comments')">Comments</button>
+                <button class="tab-button" onclick="showTab('raw')">Raw JSON</button>
+                <button class="tab-button" onclick="showTab('description-debug')">Description Debug</button>
+            </div>
+
+            <div id="processed-tab" class="tab-content active">
+                <div id="processed-data" class="processed-info"></div>
+            </div>
+
+            <div id="comments-tab" class="tab-content">
+                <div id="comments-data" class="processed-info"></div>
+            </div>
+
+            <div id="raw-tab" class="tab-content">
+                <div id="raw-data" class="json-viewer"></div>
+            </div>
+
+            <div id="description-debug-tab" class="tab-content">
+                <div id="description-debug" class="json-viewer"></div>
+            </div>
+        </div>
+
+        <div class="results" id="recent-results" style="display: none;">
+            <h2>Recent Tickets (Past 2 Days)</h2>
+            <div class="tabs" id="team-tabs">
+                <!-- Dynamic tabs will be generated here -->
+            </div>
+            <div id="team-content">
+                <!-- Dynamic content will be generated here -->
+            </div>
+        </div>
+
+        <div id="error-message" class="error" style="display: none;"></div>
+    </div>
+
+    <script>
+        let currentData = null;
+        let currentTeamData = null;
+
+        async function fetchRecentTickets() {
+            // Show loading
+            document.getElementById('loading').style.display = 'inline';
+            document.getElementById('results').style.display = 'none';
+            document.getElementById('recent-results').style.display = 'none';
+            document.getElementById('error-message').style.display = 'none';
+
+            console.log('🔍 Fetching recent tickets...');
+
+            try {
+                const response = await fetch('/api/recent-tickets');
+                const data = await response.json();
+
+                console.log('📊 Recent Tickets Response:', data);
+                currentTeamData = data;
+
+                if (data.error) {
+                    showError(`Error ${data.status}: ${data.message}`);
+                } else {
+                    showRecentResults(data);
+                }
+            } catch (error) {
+                console.error('❌ Network Error:', error);
+                showError(`Network error: ${error.message}`);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        function showRecentResults(data) {
+            document.getElementById('recent-results').style.display = 'block';
+            
+            const teamTabs = document.getElementById('team-tabs');
+            const teamContent = document.getElementById('team-content');
+            
+            // Clear existing content
+            teamTabs.innerHTML = '';
+            teamContent.innerHTML = '';
+            
+            const teams = Object.keys(data.groupedTickets);
+            
+            if (teams.length === 0) {
+                teamContent.innerHTML = '<div class="no-comments">No tickets found in the past 2 days</div>';
+                return;
+            }
+            
+            // Create tabs for each team
+            teams.forEach((team, index) => {
+                const tickets = data.groupedTickets[team];
+                const isActive = index === 0;
+                const safeTeamId = team.replace(/\s+/g, '-').replace(/[^\w-]/g, '');
+                
+                // Create tab button
+                const tabButton = document.createElement('button');
+                tabButton.className = `tab-button ${isActive ? 'active' : ''}`;
+                tabButton.innerHTML = `${team} <span class="team-count">${tickets.length}</span>`;
+                tabButton.onclick = (e) => {
+                    e.preventDefault();
+                    showTeamTab(team, tabButton);
+                };
+                teamTabs.appendChild(tabButton);
+                
+                // Create tab content
+                const tabContent = document.createElement('div');
+                tabContent.id = `team-${safeTeamId}`;
+                tabContent.className = `tab-content ${isActive ? 'active' : ''}`;
+                
+                const ticketsHtml = tickets.map(ticket => `
+                    <div class="team-ticket-item" onclick="fetchTicketFromList('${ticket.key}')">
+                        <div class="ticket-key">${ticket.key}</div>
+                        <div class="ticket-summary">${ticket.summary}</div>
+                        <div class="ticket-meta">
+                            Status: ${ticket.status} | Assignee: ${ticket.assignee}<br>
+                            Created: ${new Date(ticket.created).toLocaleDateString()} at ${new Date(ticket.created).toLocaleTimeString()}
+                        </div>
+                    </div>
+                `).join('');
+                
+                tabContent.innerHTML = `
+                    <h3>${team} - ${tickets.length} tickets</h3>
+                    <div class="tickets-list">${ticketsHtml}</div>
+                `;
+                
+                teamContent.appendChild(tabContent);
+                
+                console.log(`Created tab: ${tabContent.id} for team: ${team}`);
+            });
+        }
+
+        function showTeamTab(teamName, buttonElement) {
+            // Hide all team tabs
+            document.querySelectorAll('#team-content .tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.querySelectorAll('#team-tabs .tab-button').forEach(btn => {
+                btn.classList.remove('active');
+            });
+
+            // Show selected team tab
+            const tabId = `team-${teamName.replace(/\s+/g, '-').replace(/[^\w-]/g, '')}`;
+            const tabElement = document.getElementById(tabId);
+            if (tabElement) {
+                tabElement.classList.add('active');
+                console.log(`Showing tab: ${tabId}`);
+            } else {
+                console.log(`Tab not found: ${tabId}`);
+            }
+            
+            // Mark button as active
+            if (buttonElement) {
+                buttonElement.classList.add('active');
+            }
+        }
+
+        function fetchTicketFromList(issueKey) {
+            document.getElementById('issueKey').value = issueKey;
+            fetchTicket();
+        }
+
+        async function fetchTicket() {
+            const issueKey = document.getElementById('issueKey').value.trim();
+            if (!issueKey) {
+                alert('Please enter an issue key');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('loading').style.display = 'inline';
+            document.getElementById('results').style.display = 'none';
+            document.getElementById('error-message').style.display = 'none';
+
+            console.log('🔍 Fetching ticket:', issueKey);
+
+            try {
+                const response = await fetch(`/api/ticket/${issueKey}`);
+                const data = await response.json();
+
+                console.log('📊 API Response:', data);
+                currentData = data;
+
+                if (data.error) {
+                    showError(`Error ${data.status}: ${data.message}`);
+                } else {
+                    showResults(data);
+                }
+            } catch (error) {
+                console.error('❌ Network Error:', error);
+                showError(`Network error: ${error.message}`);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        function showResults(data) {
+            document.getElementById('results').style.display = 'block';
+            
+            // Show processed data
+            const processed = data.processed;
+            const processedHtml = `
+                <div class="info-item">
+                    <span class="info-label">Key:</span> ${processed.key || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Summary:</span> ${processed.summary || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Description:</span> ${processed.description || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Status:</span> ${processed.status || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Reporter:</span> ${processed.reporter || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Assignee:</span> ${processed.assignee || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Comments:</span> ${processed.comments ? processed.comments.length : 0} comments
+                    ${processed.comments && processed.comments.length > 0 ? 
+                        '<div class="comments-section">' + 
+                        processed.comments.map((comment, index) => `
+                            <div class="comment-item">
+                                <div class="comment-header">
+                                    <strong>${comment.author || 'Unknown'}</strong>
+                                    <span class="comment-date">${new Date(comment.created).toLocaleString()}</span>
+                                </div>
+                                <div class="comment-body">${comment.body || '<em>No comment text</em>'}</div>
+                            </div>
+                        `).join('') + '</div>' 
+                        : '<div class="no-comments">No comments available</div>'
+                    }
+                </div>
+            `;
+            document.getElementById('processed-data').innerHTML = processedHtml;
+
+            // Show comments
+            const commentsHtml = processed.comments && processed.comments.length > 0 ? 
+                processed.comments.map((comment, index) => `
+                    <div class="comment-item">
+                        <div class="comment-header">
+                            <strong>${comment.author || 'Unknown Author'}</strong>
+                            <span class="comment-date">${new Date(comment.created).toLocaleString()}</span>
+                        </div>
+                        <div class="comment-body">${comment.body || '<em>No comment text available</em>'}</div>
+                    </div>
+                `).join('') : 
+                '<div class="no-comments">No comments found for this ticket</div>';
+            
+            document.getElementById('comments-data').innerHTML = `
+                <h3>Comments (${processed.comments ? processed.comments.length : 0})</h3>
+                <div class="comments-section">${commentsHtml}</div>
+            `;
+
+            // Show raw data
+            document.getElementById('raw-data').textContent = JSON.stringify(data.rawData, null, 2);
+
+            // Show description debug
+            const descriptionData = data.rawData.fields && data.rawData.fields.description;
+            document.getElementById('description-debug').textContent = JSON.stringify({
+                description: descriptionData,
+                type: typeof descriptionData,
+                hasContent: descriptionData && descriptionData.content ? 'Yes' : 'No',
+                rawComments: data.rawData.fields && data.rawData.fields.comment
+            }, null, 2);
+        }
+
+        function showError(message) {
+            document.getElementById('error-message').textContent = message;
+            document.getElementById('error-message').style.display = 'block';
+        }
+
+        function showTab(tabName) {
+            // Hide all tabs
+            document.querySelectorAll('.tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.querySelectorAll('.tab-button').forEach(btn => {
+                btn.classList.remove('active');
+            });
+
+            // Show selected tab
+            document.getElementById(tabName + '-tab').classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        // Allow Enter key to fetch ticket
+        document.getElementById('issueKey').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                fetchTicket();
+            }
+        });
+
+        // Fetch default ticket on page load
+        window.addEventListener('load', function() {
+            fetchTicket();
+        });
+    </script>
+</body>
+</html>
