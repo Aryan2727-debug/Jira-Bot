@@ -194,6 +194,91 @@
             border-bottom: 1px solid #ddd;
             margin-bottom: 15px;
         }
+        .similar-issue-item {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+            margin: 10px 0;
+            padding: 15px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .similar-issue-item:hover {
+            background: #e9ecef;
+            border-color: #0052cc;
+        }
+        .similarity-score {
+            background: #0052cc;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.8em;
+            font-weight: bold;
+            display: inline-block;
+            margin-bottom: 5px;
+        }
+        .matching-keywords {
+            background: #e7f3ff;
+            color: #0052cc;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 0.8em;
+            margin: 2px;
+            display: inline-block;
+        }
+        .original-issue {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 6px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+        .original-issue h3 {
+            color: #856404;
+            margin-top: 0;
+        }
+        .similar-issues {
+            max-height: 600px;
+            overflow-y: auto;
+        }
+        .issue-comments {
+            background: #f1f3f4;
+            border-radius: 4px;
+            padding: 10px;
+            margin-top: 10px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .comment-item-small {
+            border-bottom: 1px solid #e0e0e0;
+            padding: 8px 0;
+        }
+        .comment-item-small:last-child {
+            border-bottom: none;
+        }
+        .comment-author-small {
+            font-weight: bold;
+            font-size: 0.85em;
+            color: #0052cc;
+        }
+        .comment-date-small {
+            font-size: 0.75em;
+            color: #666;
+            margin-left: 8px;
+        }
+        .comment-body-small {
+            font-size: 0.85em;
+            margin-top: 4px;
+            color: #333;
+        }
+        .no-similar-issues {
+            text-align: center;
+            color: #666;
+            font-style: italic;
+            padding: 40px;
+            background: #f8f9fa;
+            border-radius: 6px;
+        }
     </style>
 </head>
 <body>
@@ -205,7 +290,8 @@
             <label for="issueKey">Issue Key:</label>
             <input type="text" id="issueKey" value="NIN-49482" placeholder="e.g., NIN-49482">
             <button onclick="fetchTicket()">Fetch Single Ticket</button>
-            <button onclick="fetchRecentTickets()" style="background-color: #28a745;">Fetch Recent Tickets (Past 2 Days)</button>
+            <button onclick="fetchRecentTickets()" style="background-color: #28a745;">Fetch Recent Tickets (Past 30 Days)</button>
+            <button onclick="findSimilarIssues()" style="background-color: #17a2b8;">Find Similar Issues</button>
             <span class="loading" id="loading">Loading...</span>
         </div>
 
@@ -235,12 +321,22 @@
         </div>
 
         <div class="results" id="recent-results" style="display: none;">
-            <h2>Recent Tickets (Past 2 Days)</h2>
+            <h2>Recent Tickets (Past 30 Days)</h2>
             <div class="tabs" id="team-tabs">
                 <!-- Dynamic tabs will be generated here -->
             </div>
             <div id="team-content">
                 <!-- Dynamic content will be generated here -->
+            </div>
+        </div>
+
+        <div class="results" id="similar-results" style="display: none;">
+            <h2>Similar Issues Found</h2>
+            <div id="original-issue" class="original-issue">
+                <!-- Original issue details will be shown here -->
+            </div>
+            <div id="similar-issues-content" class="similar-issues">
+                <!-- Similar issues will be shown here -->
             </div>
         </div>
 
@@ -251,11 +347,127 @@
         let currentData = null;
         let currentTeamData = null;
 
+        async function findSimilarIssues() {
+            const issueKey = document.getElementById('issueKey').value.trim();
+            if (!issueKey) {
+                alert('Please enter an issue key');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('loading').style.display = 'inline';
+            document.getElementById('results').style.display = 'none';
+            document.getElementById('recent-results').style.display = 'none';
+            document.getElementById('similar-results').style.display = 'none';
+            document.getElementById('error-message').style.display = 'none';
+
+            console.log('🔍 Finding similar issues for:', issueKey);
+
+            try {
+                const response = await fetch(`/api/similar-issues/${issueKey}`);
+                const data = await response.json();
+
+                console.log('📊 Similar Issues Response:', data);
+
+                if (data.error) {
+                    showError(`Error ${data.status}: ${data.message}`);
+                } else {
+                    showSimilarResults(data);
+                }
+            } catch (error) {
+                console.error('❌ Network Error:', error);
+                showError(`Network error: ${error.message}`);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        function showSimilarResults(data) {
+            document.getElementById('similar-results').style.display = 'block';
+            
+            // Show original issue details
+            const originalIssue = data.originalIssue;
+            const originalHtml = `
+                <h3>🎯 Original Issue: ${originalIssue.key}</h3>
+                <div class="info-item">
+                    <span class="info-label">Summary:</span> ${originalIssue.summary || 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Description:</span> ${originalIssue.description ? originalIssue.description.substring(0, 300) + (originalIssue.description.length > 300 ? '...' : '') : 'N/A'}
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Search Keywords:</span> 
+                    ${data.searchKeywords.map(keyword => `<span class="matching-keywords">${keyword}</span>`).join('')}
+                </div>
+            `;
+            document.getElementById('original-issue').innerHTML = originalHtml;
+
+            // Show similar issues
+            const similarIssues = data.similarIssues;
+            
+            if (similarIssues.length === 0) {
+                document.getElementById('similar-issues-content').innerHTML = `
+                    <div class="no-similar-issues">
+                        <h3>No Similar Issues Found</h3>
+                        <p>No resolved tickets from the past 30 days match the keywords from this issue.</p>
+                        <p>Search keywords used: ${data.searchKeywords.join(', ')}</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const similarHtml = `
+                <h3>📋 Found ${similarIssues.length} Similar Issues (from past 30 days - resolved tickets)</h3>
+                <div class="similar-issues-list">
+                    ${similarIssues.map(issue => `
+                        <div class="similar-issue-item" onclick="fetchTicketFromList('${issue.key}')">
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
+                                <div>
+                                    <span class="similarity-score">Similarity: ${issue.similarityScore}</span>
+                                    <strong style="margin-left: 10px;">${issue.key}</strong>
+                                </div>
+                                <div style="font-size: 0.85em; color: #666;">
+                                    Status: ${issue.status}
+                                </div>
+                            </div>
+                            <div class="ticket-summary" style="margin-bottom: 8px;">
+                                <strong>Summary:</strong> ${issue.summary || 'No summary'}
+                            </div>
+                            <div style="margin-bottom: 8px;">
+                                <strong>Description:</strong> ${issue.description ? issue.description.substring(0, 200) + (issue.description.length > 200 ? '...' : '') : 'No description'}
+                            </div>
+                            <div style="margin-bottom: 10px;">
+                                <strong>Matching Keywords:</strong> 
+                                ${issue.matchingKeywords.map(keyword => `<span class="matching-keywords">${keyword}</span>`).join('')}
+                            </div>
+                            ${issue.last5Comments && issue.last5Comments.length > 0 ? `
+                                <div class="issue-comments">
+                                    <strong>Last ${Math.min(5, issue.last5Comments.length)} Comments:</strong>
+                                    ${issue.last5Comments.map(comment => `
+                                        <div class="comment-item-small">
+                                            <div>
+                                                <span class="comment-author-small">${comment.author || 'Unknown'}</span>
+                                                <span class="comment-date-small">${new Date(comment.created).toLocaleDateString()}</span>
+                                            </div>
+                                            <div class="comment-body-small">${comment.body ? (comment.body.length > 150 ? comment.body.substring(0, 150) + '...' : comment.body) : 'No comment text'}</div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            ` : '<div style="color: #666; font-style: italic;">No comments available</div>'}
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+            
+            document.getElementById('similar-issues-content').innerHTML = similarHtml;
+        }
+
         async function fetchRecentTickets() {
             // Show loading
             document.getElementById('loading').style.display = 'inline';
             document.getElementById('results').style.display = 'none';
             document.getElementById('recent-results').style.display = 'none';
+            document.getElementById('similar-results').style.display = 'none';
             document.getElementById('error-message').style.display = 'none';
 
             console.log('🔍 Fetching recent tickets...');
@@ -293,7 +505,7 @@
             const teams = Object.keys(data.groupedTickets);
             
             if (teams.length === 0) {
-                teamContent.innerHTML = '<div class="no-comments">No tickets found in the past 2 days</div>';
+                teamContent.innerHTML = '<div class="no-comments">No tickets found in the past 30 days</div>';
                 return;
             }
             
@@ -380,6 +592,7 @@
             // Show loading
             document.getElementById('loading').style.display = 'inline';
             document.getElementById('results').style.display = 'none';
+            document.getElementById('similar-results').style.display = 'none';
             document.getElementById('error-message').style.display = 'none';
 
             console.log('🔍 Fetching ticket:', issueKey);

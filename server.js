@@ -24,15 +24,15 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // API endpoint to get recent tickets by escalated team
 app.get('/api/recent-tickets', async (req, res) => {
-  console.log('Fetching recent tickets from past 2 days...');
+  console.log('Fetching recent tickets from past 30 days...');
   
   try {
-    // Calculate date 2 days ago
-    const twoDaysAgo = new Date();
-    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    const dateString = twoDaysAgo.toISOString().split('T')[0]; // YYYY-MM-DD format
+    // Calculate date 30 days ago
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const dateString = thirtyDaysAgo.toISOString().split('T')[0]; // YYYY-MM-DD format
     
-    // JQL query to get tickets from past 2 days with specific status
+    // JQL query to get tickets from past 30 days with specific status
     const jqlQuery = `project = NIN AND created >= "${dateString}" AND status = "Pending MobiTV Update" ORDER BY created DESC`;
     const encodedJQL = encodeURIComponent(jqlQuery);
     
@@ -56,7 +56,7 @@ app.get('/api/recent-tickets', async (req, res) => {
     }
 
     const data = await response.json();
-    console.log(`Found ${data.total} tickets from past 2 days`);
+    console.log(`Found ${data.total} tickets from past 30 days`);
     
     // Group tickets by 'Escalated to' field
     const groupedTickets = groupTicketsByEscalatedTo(data.issues);
@@ -67,6 +67,147 @@ app.get('/api/recent-tickets', async (req, res) => {
       dateRange: `${dateString} to ${new Date().toISOString().split('T')[0]}`,
       groupedTickets: groupedTickets,
       rawData: data
+    });
+
+  } catch (error) {
+    console.error("Network error:", error.message);
+    res.status(500).json({
+      error: true,
+      message: error.message
+    });
+  }
+});
+
+// API endpoint to find similar issues
+app.get('/api/similar-issues/:issueKey', async (req, res) => {
+  const { issueKey } = req.params;
+  
+  console.log(`Finding similar issues for: ${issueKey}`);
+  
+  try {
+    // First, get the original issue to extract keywords
+    const originalIssueResponse = await fetch(`${JIRA_DOMAIN}/rest/api/2/issue/${issueKey}`, {
+      method: "GET",
+      headers: {
+        "Authorization": "Bearer " + PAT_TOKEN,
+        "Accept": "application/json"
+      }
+    });
+
+    if (!originalIssueResponse.ok) {
+      console.error("Error fetching original issue:", originalIssueResponse.status);
+      const errorText = await originalIssueResponse.text();
+      
+      return res.status(originalIssueResponse.status).json({
+        error: true,
+        status: originalIssueResponse.status,
+        message: errorText.substring(0, 500)
+      });
+    }
+
+    const originalIssue = await originalIssueResponse.json();
+    const originalSummary = originalIssue.fields.summary || '';
+    const originalDescription = extractDescription(originalIssue.fields) || '';
+    
+    console.log('Original issue summary:', originalSummary);
+    console.log('Original issue description length:', originalDescription.length);
+    
+    // Extract keywords from summary and description
+    const keywords = extractKeywords(originalSummary, originalDescription);
+    console.log('Extracted keywords:', keywords);
+    
+    if (keywords.length === 0) {
+      return res.json({
+        success: true,
+        originalIssue: processTicketData(originalIssue),
+        similarIssues: [],
+        message: 'No meaningful keywords found to search for similar issues'
+      });
+    }
+    
+    // Search for resolved tickets in the past 30 days with similar keywords
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const dateString = thirtyDaysAgo.toISOString().split('T')[0];
+    
+    // Create JQL query to find resolved issues with similar keywords
+    const keywordQuery = keywords.map(keyword => `(summary ~ "${keyword}" OR description ~ "${keyword}")`).join(' OR ');
+    const jqlQuery = `project = NIN AND resolved >= "${dateString}" AND (${keywordQuery}) AND key != "${issueKey}" ORDER BY resolved DESC`;
+    const encodedJQL = encodeURIComponent(jqlQuery);
+    
+    console.log('Similar issues JQL query:', jqlQuery);
+    
+    const searchResponse = await fetch(`${JIRA_DOMAIN}/rest/api/2/search?jql=${encodedJQL}&maxResults=20&fields=key,summary,description,status,assignee,resolved,comment`, {
+      method: "GET",
+      headers: {
+        "Authorization": "Bearer " + PAT_TOKEN,
+        "Accept": "application/json"
+      }
+    });
+
+    if (!searchResponse.ok) {
+      console.error("Error searching for similar issues:", searchResponse.status);
+      const errorText = await searchResponse.text();
+      
+      return res.status(searchResponse.status).json({
+        error: true,
+        status: searchResponse.status,
+        message: errorText.substring(0, 500)
+      });
+    }
+
+    const searchData = await searchResponse.json();
+    console.log(`Found ${searchData.total} potential similar issues`);
+    
+    // Calculate similarity scores and get top matches
+    const similarIssues = calculateSimilarity(originalSummary, originalDescription, searchData.issues, keywords)
+      .filter(issue => issue.similarityScore > 0.1) // Only include issues with meaningful similarity
+      .slice(0, 10); // Limit to top 10 similar issues
+    
+    console.log(`Filtered to ${similarIssues.length} similar issues`);
+    
+    // Get detailed information including last 5 comments for each similar issue
+    const detailedSimilarIssues = await Promise.all(
+      similarIssues.map(async (issue) => {
+        try {
+          const detailResponse = await fetch(`${JIRA_DOMAIN}/rest/api/2/issue/${issue.key}?fields=key,summary,description,status,assignee,resolved,comment`, {
+            method: "GET",
+            headers: {
+              "Authorization": "Bearer " + PAT_TOKEN,
+              "Accept": "application/json"
+            }
+          });
+          
+          if (detailResponse.ok) {
+            const detailData = await detailResponse.json();
+            const processedData = processTicketData(detailData);
+            
+            // Get last 5 comments
+            const last5Comments = processedData.comments ? processedData.comments.slice(-5) : [];
+            
+            return {
+              ...processedData,
+              similarityScore: issue.similarityScore,
+              matchingKeywords: issue.matchingKeywords,
+              last5Comments: last5Comments
+            };
+          }
+        } catch (error) {
+          console.error(`Error fetching details for ${issue.key}:`, error);
+        }
+        return null;
+      })
+    );
+    
+    // Filter out any failed requests
+    const validSimilarIssues = detailedSimilarIssues.filter(issue => issue !== null);
+    
+    res.json({
+      success: true,
+      originalIssue: processTicketData(originalIssue),
+      similarIssues: validSimilarIssues,
+      searchKeywords: keywords,
+      totalFound: searchData.total
     });
 
   } catch (error) {
@@ -146,6 +287,7 @@ function groupTicketsByEscalatedTo(issues) {
     
     // Then check for 'Escalated to' in custom fields
     const customFields = Object.keys(fields).filter(key => key.includes('custom'));
+    console.log('Custom fields to check for team:', customFields);
     
     for (const fieldName of customFields) {
       const fieldValue = fields[fieldName];
@@ -298,6 +440,94 @@ function extractCommentBody(body) {
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
+
+// Helper function to extract keywords from summary and description
+function extractKeywords(summary, description) {
+  const text = (summary + ' ' + description).toLowerCase();
+  
+  // Remove common stop words
+  const stopWords = ['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'cannot', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them', 'my', 'your', 'his', 'her', 'its', 'our', 'their'];
+  
+  // Extract words (2+ characters, alphanumeric + some special chars)
+  const words = text.match(/\b[a-z0-9_-]{2,}\b/g) || [];
+  
+  // Filter out stop words and get unique keywords
+  const keywords = [...new Set(words.filter(word => !stopWords.includes(word)))]
+    .filter(word => word.length >= 3) // Only keep words with 3+ characters
+    .slice(0, 10); // Limit to top 10 keywords
+  
+  // Also extract meaningful phrases (2-4 words)
+  const phrases = [];
+  const sentenceWords = text.match(/\b[a-z0-9_-]+\b/g) || [];
+  
+  for (let i = 0; i < sentenceWords.length - 1; i++) {
+    const phrase2 = sentenceWords.slice(i, i + 2).join(' ');
+    const phrase3 = sentenceWords.slice(i, i + 3).join(' ');
+    
+    // Add 2-word phrases that don't start/end with stop words
+    if (phrase2.length >= 6 && !stopWords.includes(sentenceWords[i]) && !stopWords.includes(sentenceWords[i + 1])) {
+      phrases.push(phrase2);
+    }
+    
+    // Add 3-word phrases for more specific matching
+    if (i < sentenceWords.length - 2 && phrase3.length >= 10 && !stopWords.includes(sentenceWords[i]) && !stopWords.includes(sentenceWords[i + 2])) {
+      phrases.push(phrase3);
+    }
+  }
+  
+  // Combine keywords and unique phrases, prioritize longer phrases
+  return [...new Set([...phrases.slice(0, 5), ...keywords])];
+}
+
+// Helper function to calculate similarity between issues
+function calculateSimilarity(originalSummary, originalDescription, issues, searchKeywords) {
+  const originalText = (originalSummary + ' ' + originalDescription).toLowerCase();
+  
+  return issues.map(issue => {
+    const issueSummary = issue.fields.summary || '';
+    const issueDescription = extractDescription(issue.fields) || '';
+    const issueText = (issueSummary + ' ' + issueDescription).toLowerCase();
+    
+    let score = 0;
+    let matchingKeywords = [];
+    
+    // Check for keyword matches
+    searchKeywords.forEach(keyword => {
+      const keywordRegex = new RegExp('\\b' + keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+      const summaryMatches = (issueSummary.match(keywordRegex) || []).length;
+      const descriptionMatches = (issueDescription.match(keywordRegex) || []).length;
+      
+      if (summaryMatches > 0 || descriptionMatches > 0) {
+        matchingKeywords.push(keyword);
+        // Weight summary matches higher than description matches
+        score += (summaryMatches * 3) + (descriptionMatches * 1);
+        
+        // Bonus for phrase matches (keywords with spaces)
+        if (keyword.includes(' ')) {
+          score += 2;
+        }
+      }
+    });
+    
+    // Calculate simple text similarity using common words
+    const originalWords = new Set(originalText.match(/\b[a-z0-9_-]{3,}\b/g) || []);
+    const issueWords = new Set(issueText.match(/\b[a-z0-9_-]{3,}\b/g) || []);
+    const commonWords = [...originalWords].filter(word => issueWords.has(word));
+    const textSimilarity = commonWords.length / Math.max(originalWords.size, issueWords.size);
+    
+    // Combine keyword score and text similarity
+    const finalScore = (score * 0.7) + (textSimilarity * 0.3);
+    
+    return {
+      key: issue.key,
+      summary: issueSummary,
+      description: issueDescription,
+      similarityScore: Math.round(finalScore * 100) / 100,
+      matchingKeywords: matchingKeywords,
+      status: issue.fields.status ? issue.fields.status.name : 'Unknown'
+    };
+  }).sort((a, b) => b.similarityScore - a.similarityScore);
+}
 
 // Start server
 app.listen(PORT, () => {
