@@ -279,6 +279,114 @@
             background: #f8f9fa;
             border-radius: 6px;
         }
+        .ai-summary-container {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+        }
+        .ai-summary-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 15px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .ai-summary-header .ai-icon {
+            font-size: 24px;
+            margin-right: 10px;
+        }
+        .ai-summary-section {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            padding: 15px;
+            margin: 10px 0;
+            backdrop-filter: blur(10px);
+        }
+        .ai-summary-section h4 {
+            margin: 0 0 10px 0;
+            color: #fff;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .ai-summary-section p {
+            margin: 0;
+            line-height: 1.6;
+            color: rgba(255, 255, 255, 0.95);
+        }
+        .ai-provider-badge {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 5px 10px;
+            border-radius: 15px;
+            font-size: 12px;
+            margin-left: auto;
+        }
+        .issue-metadata {
+            background: #f8f9fa;
+            border-left: 4px solid #0052cc;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 0 8px 8px 0;
+        }
+        .metadata-item {
+            display: flex;
+            justify-content: space-between;
+            margin: 5px 0;
+            padding: 5px 0;
+            border-bottom: 1px solid #eee;
+        }
+        .metadata-item:last-child {
+            border-bottom: none;
+        }
+        .metadata-label {
+            font-weight: bold;
+            color: #495057;
+        }
+        .metadata-value {
+            color: #6c757d;
+            text-align: right;
+            max-width: 60%;
+        }
+        .context-section {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 6px;
+            padding: 15px;
+            margin: 15px 0;
+        }
+        .context-section h4 {
+            color: #856404;
+            margin-top: 0;
+        }
+        .context-item {
+            background: white;
+            border-radius: 4px;
+            padding: 10px;
+            margin: 8px 0;
+            border-left: 3px solid #ffc107;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .status-pending {
+            background: #fff3cd;
+            color: #856404;
+        }
+        .status-resolved {
+            background: #d4edda;
+            color: #155724;
+        }
+        .status-inprogress {
+            background: #cce5ff;
+            color: #004085;
+        }
     </style>
 </head>
 <body>
@@ -293,6 +401,15 @@
             <button onclick="fetchRecentTickets()" style="background-color: #28a745;">Fetch Recent Tickets (Past 30 Days)</button>
             <button onclick="findSimilarIssues()" style="background-color: #17a2b8;">Find Similar Issues</button>
             <span class="loading" id="loading">Loading...</span>
+        </div>
+
+        <div class="input-group" style="border-top: 2px solid #0052cc; padding-top: 20px; margin-top: 20px;">
+            <h2>🤖 AI Issue Summarizer</h2>
+            <p>Enter a NIN number to get an AI-powered summary of the issue, including what's been done and what's expected next.</p>
+            <label for="summarizerIssueKey">NIN Issue Key for AI Summary:</label>
+            <input type="text" id="summarizerIssueKey" value="NIN-49482" placeholder="e.g., NIN-49482">
+            <button onclick="summarizeIssue()" style="background-color: #ff6b35;">🤖 AI Summarize Issue</button>
+            <span class="loading" id="summaryLoading">Analyzing with AI...</span>
         </div>
 
         <div class="results" id="results" style="display: none;">
@@ -340,12 +457,186 @@
             </div>
         </div>
 
+        <div class="results" id="ai-summary-results" style="display: none;">
+            <div class="ai-summary-container">
+                <div class="ai-summary-header">
+                    <span class="ai-icon">🤖</span>
+                    <span>AI Issue Summary</span>
+                    <span class="ai-provider-badge" id="ai-provider">AI Powered</span>
+                </div>
+                <div id="ai-summary-content">
+                    <!-- AI summary content will be populated here -->
+                </div>
+            </div>
+            
+            <div class="issue-metadata" id="issue-metadata">
+                <!-- Issue metadata will be populated here -->
+            </div>
+            
+            <div class="context-section" id="context-section">
+                <!-- Context information will be populated here -->
+            </div>
+        </div>
+
         <div id="error-message" class="error" style="display: none;"></div>
     </div>
 
     <script>
         let currentData = null;
         let currentTeamData = null;
+        let currentAISummary = null;
+
+        async function summarizeIssue() {
+            const issueKey = document.getElementById('summarizerIssueKey').value.trim();
+            if (!issueKey) {
+                alert('Please enter an issue key for AI summarization');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('summaryLoading').style.display = 'inline';
+            document.getElementById('results').style.display = 'none';
+            document.getElementById('recent-results').style.display = 'none';
+            document.getElementById('similar-results').style.display = 'none';
+            document.getElementById('ai-summary-results').style.display = 'none';
+            document.getElementById('error-message').style.display = 'none';
+
+            console.log('🤖 AI Summarizing issue:', issueKey);
+
+            try {
+                const response = await fetch('/api/summarize-issue', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ issueKey: issueKey })
+                });
+
+                const data = await response.json();
+                console.log('📊 AI Summary Response:', data);
+                currentAISummary = data;
+
+                if (data.error) {
+                    showError(`Error ${data.status || 'Unknown'}: ${data.message}`);
+                } else {
+                    showAISummaryResults(data);
+                }
+            } catch (error) {
+                console.error('❌ Network Error:', error);
+                showError(`Network error: ${error.message}`);
+            } finally {
+                document.getElementById('summaryLoading').style.display = 'none';
+            }
+        }
+
+        function showAISummaryResults(data) {
+            document.getElementById('ai-summary-results').style.display = 'block';
+            
+            // Update AI provider badge
+            document.getElementById('ai-provider').textContent = data.aiSummary.aiProvider || 'AI Powered';
+            
+            // Populate AI summary content
+            const summaryHtml = `
+                <div class="ai-summary-section">
+                    <h4>📋 Overview</h4>
+                    <p>${data.aiSummary.overview || 'No overview available'}</p>
+                </div>
+                <div class="ai-summary-section">
+                    <h4>📊 Current Status</h4>
+                    <p>${data.aiSummary.currentStatus || 'No status information available'}</p>
+                </div>
+                <div class="ai-summary-section">
+                    <h4>⚡ Work Done So Far</h4>
+                    <p>${data.aiSummary.workDone || 'No work history available'}</p>
+                </div>
+                <div class="ai-summary-section">
+                    <h4>🎯 Next Steps</h4>
+                    <p>${data.aiSummary.nextSteps || 'No next steps identified'}</p>
+                </div>
+                <div class="ai-summary-section">
+                    <h4>💡 AI Recommendation</h4>
+                    <p>${data.aiSummary.recommendation || 'No specific recommendations available'}</p>
+                </div>
+            `;
+            document.getElementById('ai-summary-content').innerHTML = summaryHtml;
+            
+            // Populate issue metadata
+            const issue = data.issueDetails;
+            const statusClass = getStatusClass(issue.status);
+            const metadataHtml = `
+                <h3>📄 Issue Details</h3>
+                <div class="metadata-item">
+                    <span class="metadata-label">Issue Key:</span>
+                    <span class="metadata-value"><strong>${issue.key}</strong></span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Summary:</span>
+                    <span class="metadata-value">${issue.summary || 'No summary'}</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Status:</span>
+                    <span class="metadata-value">
+                        <span class="status-badge ${statusClass}">${issue.status}</span>
+                    </span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Assignee:</span>
+                    <span class="metadata-value">${issue.assignee}</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Comments:</span>
+                    <span class="metadata-value">${issue.comments ? issue.comments.length : 0} comments</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Description:</span>
+                    <span class="metadata-value">${issue.description ? issue.description.substring(0, 100) + '...' : 'No description'}</span>
+                </div>
+            `;
+            document.getElementById('issue-metadata').innerHTML = metadataHtml;
+            
+            // Populate context section
+            const context = data.context;
+            const contextHtml = `
+                <h4>🔍 Analysis Context</h4>
+                ${context.similarResolvedIssues.length > 0 ? `
+                    <div class="context-item">
+                        <strong>Similar Resolved Issues (${context.similarResolvedIssues.length}):</strong><br>
+                        ${context.similarResolvedIssues.map(similar => 
+                            `<span style="font-family: monospace; color: #0052cc;">${similar.key}</span>: ${similar.summary} 
+                             <em>(${similar.resolution})</em>`
+                        ).join('<br>')}
+                    </div>
+                ` : ''}
+                
+                ${context.actionsTaken.length > 0 ? `
+                    <div class="context-item">
+                        <strong>Recent Activity (Last 7 days):</strong><br>
+                        ${context.actionsTaken
+                            .filter(action => action.isRecent)
+                            .slice(0, 3)
+                            .map(action => 
+                                `${new Date(action.date).toLocaleDateString()}: <strong>${action.author}</strong> - 
+                                 ${action.action.substring(0, 100)}${action.action.length > 100 ? '...' : ''}`
+                            ).join('<br>') || 'No recent activity'}
+                    </div>
+                ` : ''}
+                
+                <div class="context-item">
+                    <strong>Analysis Timestamp:</strong> ${new Date(data.timestamp).toLocaleString()}
+                </div>
+            `;
+            document.getElementById('context-section').innerHTML = contextHtml;
+        }
+
+        function getStatusClass(status) {
+            if (status === 'Pending MobiTV Update') {
+                return 'status-pending';
+            } else if (['Resolved', 'Closed', 'Done'].includes(status)) {
+                return 'status-resolved';
+            } else {
+                return 'status-inprogress';
+            }
+        }
 
         async function findSimilarIssues() {
             const issueKey = document.getElementById('issueKey').value.trim();
@@ -714,6 +1005,13 @@
         document.getElementById('issueKey').addEventListener('keypress', function(e) {
             if (e.key === 'Enter') {
                 fetchTicket();
+            }
+        });
+
+        // Allow Enter key for AI summarizer
+        document.getElementById('summarizerIssueKey').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                summarizeIssue();
             }
         });
 

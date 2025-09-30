@@ -1,15 +1,35 @@
-# Jira Bot
+# Jira Bot - AI-Powered Issue Summarizer
 
-A Node.js application to interact with Jira API, fetch ticket information, and display recent tickets organized by teams.
+A Node.js application to interact with Jira API, fetch ticket information, and provide AI-powered summaries of issues. Perfect for quickly understanding complex issues and their current status.
 
 ## Features
 
+### Core Features
 - Fetch individual Jira tickets with detailed information
-- Display recent tickets from the past 2 days
+- Display recent tickets from the past 30 days
 - Filter tickets by status ("Pending MobiTV Update")
 - Organize tickets by teams/assignees
+- Find similar resolved issues for context
 - Web interface for easy debugging and viewing
 - Comments and description parsing
+
+### 🤖 AI Issue Summarizer (NEW!)
+- **Intelligent Analysis**: AI-powered analysis of Jira issues using free AI APIs
+- **Status-Aware Summaries**: Different summary styles based on issue status
+  - For "Pending MobiTV Update": Focuses on what developers need to understand and what's expected from MobiTV
+  - For other statuses: Focuses on what's been done and next steps needed
+- **Contextual Understanding**: Analyzes similar resolved issues to provide better recommendations
+- **Comprehensive Overview**: Provides structured summaries including:
+  - Overview of the issue in simple terms
+  - Current status and why it's in that state
+  - Work done so far
+  - Clear next steps
+  - AI-powered recommendations
+- **Multiple AI Providers**: Uses multiple free AI APIs with fallback chain:
+  - Hugging Face Inference API
+  - Cohere Free Tier
+  - AI/ML API
+  - Rule-based fallback if all AI providers fail
 
 ## Prerequisites
 
@@ -41,14 +61,37 @@ A Node.js application to interact with Jira API, fetch ticket information, and d
    PAT_TOKEN=your_personal_access_token_here
    JIRA_USERNAME=your.email@company.com
    PORT=3000
+   
+   # Optional AI API Keys (for enhanced summarization)
+   HUGGINGFACE_API_KEY=your_huggingface_token_here
+   COHERE_API_KEY=your_cohere_token_here
+   AIML_API_KEY=your_aiml_token_here
    ```
 
-## Getting a Personal Access Token
+## Getting API Keys
 
+### Jira Personal Access Token
 1. Log into your Jira instance
 2. Go to your Profile → Security (or Personal Access Tokens)
 3. Create a new token with appropriate permissions
 4. Copy the token and add it to your `.env` file
+
+### AI API Keys (Optional but Recommended)
+Get free API keys for enhanced AI summarization:
+
+1. **Hugging Face** (Free): 
+   - Visit: https://huggingface.co/settings/tokens
+   - Create a new token with "Read" permissions
+   
+2. **Cohere** (Free Tier): 
+   - Visit: https://dashboard.cohere.ai/api-keys
+   - Sign up and generate a free API key
+   
+3. **AI/ML API** (Free Credits): 
+   - Visit: https://aimlapi.com/
+   - Sign up for free credits
+
+**Note**: The AI summarizer will work without API keys using a rule-based fallback, but AI-powered summaries provide much better insights.
 
 ## Usage
 
@@ -72,10 +115,23 @@ Then open your browser to `http://localhost:3000`
 
 **Features:**
 - **Single Ticket View**: Enter any issue key to view detailed information
-- **Recent Tickets**: View all tickets from the past 2 days organized by teams
+- **🤖 AI Issue Summarizer**: Get intelligent summaries of issues with contextual analysis
+- **Recent Tickets**: View all tickets from the past 30 days organized by teams
+- **Similar Issues**: Find and compare with resolved similar issues
 - **Comments Tab**: View all ticket comments with timestamps
 - **Raw JSON**: Debug API responses
 - **Browser DevTools**: Use F12 to inspect network requests and responses
+
+### AI Summarizer Usage
+1. Enter a NIN number (e.g., NIN-49482) in the AI Summarizer section
+2. Click "🤖 AI Summarize Issue"
+3. Get comprehensive analysis including:
+   - **Smart Overview**: Plain-English explanation of the issue
+   - **Status Analysis**: Understanding of current state and why
+   - **Work History**: What has been done so far
+   - **Next Steps**: Clear actions needed
+   - **AI Recommendations**: Intelligent suggestions based on similar issues
+   - **Context**: Related resolved issues and recent activity
 
 ## File Structure
 
