@@ -131,14 +131,25 @@ app.get('/api/similar-issues/:issueKey', async (req, res) => {
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const dateString = thirtyDaysAgo.toISOString().split('T')[0];
     
-    // Create JQL query to find resolved issues with similar keywords
-    const keywordQuery = keywords.map(keyword => `(summary ~ "${keyword}" OR description ~ "${keyword}")`).join(' OR ');
-    const jqlQuery = `project = NIN AND resolved >= "${dateString}" AND (${keywordQuery}) AND key != "${issueKey}" ORDER BY resolved DESC`;
+    // Create more targeted JQL query focusing on most important keywords
+    const topKeywords = keywords.slice(0, 6); // Use only top 6 most relevant keywords
+    const keywordQuery = topKeywords.map(keyword => {
+      if (keyword.includes(' ')) {
+        // For phrases, search both summary and description with exact match preference
+        return `(summary ~ '"${keyword}"' OR description ~ '"${keyword}"' OR summary ~ "${keyword}" OR description ~ "${keyword}")`;
+      } else {
+        // For single words, prioritize summary matches and technical terms
+        return `(summary ~ "${keyword}" OR (description ~ "${keyword}" AND text ~ "${keyword}"))`;
+      }
+    }).join(' OR ');
+    
+    // Enhanced JQL with better filtering for technical issues
+    const jqlQuery = `project = NIN AND resolved >= "${dateString}" AND (${keywordQuery}) AND key != "${issueKey}" AND (status was "Resolved" OR status was "Closed" OR status was "Done") ORDER BY resolved DESC, priority DESC`;
     const encodedJQL = encodeURIComponent(jqlQuery);
     
-    console.log('Similar issues JQL query:', jqlQuery);
+    console.log('Enhanced JQL query for similar issues:', jqlQuery);
     
-    const searchResponse = await fetch(`${JIRA_DOMAIN}/rest/api/2/search?jql=${encodedJQL}&maxResults=20&fields=key,summary,description,status,assignee,resolved,comment`, {
+    const searchResponse = await fetch(`${JIRA_DOMAIN}/rest/api/2/search?jql=${encodedJQL}&maxResults=30&fields=key,summary,description,status,assignee,resolved,comment`, {
       method: "GET",
       headers: {
         "Authorization": "Bearer " + PAT_TOKEN,
@@ -160,12 +171,17 @@ app.get('/api/similar-issues/:issueKey', async (req, res) => {
     const searchData = await searchResponse.json();
     console.log(`Found ${searchData.total} potential similar issues`);
     
-    // Calculate similarity scores and get top matches
+    // Calculate similarity scores using enhanced multi-layered approach
     const similarIssues = calculateSimilarity(originalSummary, originalDescription, searchData.issues, keywords)
-      .filter(issue => issue.similarityScore > 0.1) // Only include issues with meaningful similarity
-      .slice(0, 10); // Limit to top 10 similar issues
+      .filter(issue => {
+        // Enhanced filtering criteria
+        return issue.similarityScore > 0.3 && // Higher threshold
+               issue.confidence !== 'low' &&   // Only medium/high confidence
+               issue.matchingKeywords.length >= 2; // At least 2 matching keywords
+      })
+      .slice(0, 8); // Limit to top 8 most similar issues
     
-    console.log(`Filtered to ${similarIssues.length} similar issues`);
+    console.log(`Filtered to ${similarIssues.length} genuinely similar issues`);
     
     // Get detailed information including last 5 comments for each similar issue
     const detailedSimilarIssues = await Promise.all(
@@ -208,7 +224,27 @@ app.get('/api/similar-issues/:issueKey', async (req, res) => {
       originalIssue: processTicketData(originalIssue),
       similarIssues: validSimilarIssues,
       searchKeywords: keywords,
-      totalFound: searchData.total
+      totalFound: searchData.total,
+      algorithmInfo: {
+        enhancedSimilarity: true,
+        primaryMethod: 'multi_layered_analysis',
+        algorithms: ['keyword_matching', 'semantic_analysis', 'tfidf', 'technical_terms', 'structural_similarity'],
+        confidenceLevels: validSimilarIssues.map(issue => ({ 
+          key: issue.key, 
+          confidence: issue.confidence,
+          score: issue.similarityScore
+        })),
+        filteringCriteria: {
+          minSimilarityScore: 0.3,
+          minMatchingKeywords: 2,
+          confidenceRequired: 'medium_or_high'
+        },
+        analysisStats: {
+          totalCandidates: searchData.total,
+          filtered: validSimilarIssues.length,
+          highConfidence: validSimilarIssues.filter(issue => issue.confidence === 'high').length
+        }
+      }
     });
 
   } catch (error) {
@@ -1154,45 +1190,113 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-// Helper function to extract keywords from summary and description
+// Advanced keyword extraction using TF-IDF and technical term detection
 function extractKeywords(summary, description) {
   const text = (summary + ' ' + description).toLowerCase();
   
-  // Remove common stop words
-  const stopWords = ['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'cannot', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them', 'my', 'your', 'his', 'her', 'its', 'our', 'their'];
+  // Comprehensive stop words including technical noise words
+  const stopWords = new Set([
+    'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'cannot', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them', 'my', 'your', 'his', 'her', 'its', 'our', 'their',
+    'issue', 'problem', 'error', 'bug', 'fix', 'need', 'please', 'help', 'thanks', 'hello', 'hi', 'see', 'also', 'get', 'make', 'work', 'use', 'new', 'old', 'good', 'bad', 'right', 'wrong', 'yes', 'no', 'ok', 'okay'
+  ]);
   
-  // Extract words (2+ characters, alphanumeric + some special chars)
-  const words = text.match(/\b[a-z0-9_-]{2,}\b/g) || [];
+  // Technical domain keywords that should be weighted higher
+  const technicalTerms = new Set([
+    'api', 'database', 'server', 'client', 'authentication', 'authorization', 'session', 'token', 'login', 'logout',
+    'ssl', 'https', 'http', 'json', 'xml', 'rest', 'soap', 'websocket', 'cors', 'csrf', 'xss',
+    'mysql', 'postgresql', 'mongodb', 'redis', 'elasticsearch', 'kafka', 'rabbitmq',
+    'docker', 'kubernetes', 'aws', 'azure', 'gcp', 'microservice', 'deployment', 'pipeline',
+    'javascript', 'python', 'java', 'nodejs', 'react', 'angular', 'vue', 'spring', 'django',
+    'timeout', 'latency', 'performance', 'optimization', 'cache', 'memory', 'cpu', 'disk',
+    'frontend', 'backend', 'fullstack', 'ui', 'ux', 'responsive', 'mobile', 'desktop',
+    'encryption', 'decryption', 'hash', 'salt', 'oauth', 'jwt', 'ldap', 'saml',
+    'android', 'ios', 'flutter', 'react-native', 'swift', 'kotlin', 'xamarin'
+  ]);
   
-  // Filter out stop words and get unique keywords
-  const keywords = [...new Set(words.filter(word => !stopWords.includes(word)))]
-    .filter(word => word.length >= 3) // Only keep words with 3+ characters
-    .slice(0, 10); // Limit to top 10 keywords
+  // Extract all potential terms
+  const words = text.match(/\b[a-z0-9_.-]{2,}\b/g) || [];
+  const cleanWords = words.filter(word => 
+    !stopWords.has(word) && 
+    word.length >= 3 && 
+    word.length <= 25 && // Avoid very long strings
+    !/^\d+$/.test(word) && // Avoid pure numbers
+    !/^[a-f0-9]{8,}$/i.test(word) // Avoid hash-like strings
+  );
   
-  // Also extract meaningful phrases (2-4 words)
-  const phrases = [];
-  const sentenceWords = text.match(/\b[a-z0-9_-]+\b/g) || [];
+  // Calculate term frequency
+  const termFreq = {};
+  cleanWords.forEach(word => {
+    termFreq[word] = (termFreq[word] || 0) + 1;
+  });
   
-  for (let i = 0; i < sentenceWords.length - 1; i++) {
-    const phrase2 = sentenceWords.slice(i, i + 2).join(' ');
-    const phrase3 = sentenceWords.slice(i, i + 3).join(' ');
+  // Extract meaningful phrases (2-3 words)
+  const phrases = extractMeaningfulPhrases(text, stopWords, technicalTerms);
+  
+  // Score terms based on frequency, length, and technical relevance
+  const scoredTerms = Object.entries(termFreq).map(([term, freq]) => {
+    let score = freq;
     
-    // Add 2-word phrases that don't start/end with stop words
-    if (phrase2.length >= 6 && !stopWords.includes(sentenceWords[i]) && !stopWords.includes(sentenceWords[i + 1])) {
-      phrases.push(phrase2);
-    }
+    // Boost technical terms
+    if (technicalTerms.has(term)) score *= 3;
     
-    // Add 3-word phrases for more specific matching
-    if (i < sentenceWords.length - 2 && phrase3.length >= 10 && !stopWords.includes(sentenceWords[i]) && !stopWords.includes(sentenceWords[i + 2])) {
-      phrases.push(phrase3);
-    }
-  }
+    // Boost terms with certain patterns (version numbers, error codes, etc.)
+    if (/v?\d+\.\d+/.test(term) || /^[a-z]+\d+$/i.test(term)) score *= 2;
+    
+    // Boost capitalized terms (likely proper nouns/acronyms)
+    if (/^[A-Z]+$/.test(term) && term.length >= 2) score *= 2;
+    
+    // Penalize very common words even if not in stop words
+    if (term.length <= 4 && freq === 1) score *= 0.5;
+    
+    return { term, score, freq };
+  });
   
-  // Combine keywords and unique phrases, prioritize longer phrases
-  return [...new Set([...phrases.slice(0, 5), ...keywords])];
+  // Get top keywords
+  const topKeywords = scoredTerms
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12)
+    .map(item => item.term);
+  
+  // Combine phrases and keywords, prioritizing phrases
+  return [...new Set([...phrases.slice(0, 6), ...topKeywords])];
 }
 
-// Helper function to calculate similarity between issues
+// Extract meaningful phrases from text
+function extractMeaningfulPhrases(text, stopWords, technicalTerms) {
+  const sentences = text.split(/[.!?;]/);
+  const phrases = [];
+  
+  sentences.forEach(sentence => {
+    const words = sentence.match(/\b[a-z0-9_.-]+\b/g) || [];
+    
+    // Extract 2-word phrases
+    for (let i = 0; i < words.length - 1; i++) {
+      const phrase = words.slice(i, i + 2).join(' ');
+      if (phrase.length >= 6 && 
+          !stopWords.has(words[i]) && 
+          !stopWords.has(words[i + 1]) &&
+          (technicalTerms.has(words[i]) || technicalTerms.has(words[i + 1]) || words[i].length > 5 || words[i + 1].length > 5)) {
+        phrases.push(phrase);
+      }
+    }
+    
+    // Extract 3-word phrases for technical contexts
+    for (let i = 0; i < words.length - 2; i++) {
+      const phrase = words.slice(i, i + 3).join(' ');
+      if (phrase.length >= 10 && 
+          !stopWords.has(words[i]) && 
+          !stopWords.has(words[i + 2]) &&
+          (technicalTerms.has(words[i]) || technicalTerms.has(words[i + 1]) || technicalTerms.has(words[i + 2]))) {
+        phrases.push(phrase);
+      }
+    }
+  });
+  
+  // Return unique phrases sorted by length (longer phrases first)
+  return [...new Set(phrases)].sort((a, b) => b.length - a.length);
+}
+
+// Advanced multi-layered similarity calculation
 function calculateSimilarity(originalSummary, originalDescription, issues, searchKeywords) {
   const originalText = (originalSummary + ' ' + originalDescription).toLowerCase();
   
@@ -1201,45 +1305,309 @@ function calculateSimilarity(originalSummary, originalDescription, issues, searc
     const issueDescription = extractDescription(issue.fields) || '';
     const issueText = (issueSummary + ' ' + issueDescription).toLowerCase();
     
-    let score = 0;
-    let matchingKeywords = [];
-    
-    // Check for keyword matches
-    searchKeywords.forEach(keyword => {
-      const keywordRegex = new RegExp('\\b' + keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
-      const summaryMatches = (issueSummary.match(keywordRegex) || []).length;
-      const descriptionMatches = (issueDescription.match(keywordRegex) || []).length;
-      
-      if (summaryMatches > 0 || descriptionMatches > 0) {
-        matchingKeywords.push(keyword);
-        // Weight summary matches higher than description matches
-        score += (summaryMatches * 3) + (descriptionMatches * 1);
-        
-        // Bonus for phrase matches (keywords with spaces)
-        if (keyword.includes(' ')) {
-          score += 2;
-        }
-      }
-    });
-    
-    // Calculate simple text similarity using common words
-    const originalWords = new Set(originalText.match(/\b[a-z0-9_-]{3,}\b/g) || []);
-    const issueWords = new Set(issueText.match(/\b[a-z0-9_-]{3,}\b/g) || []);
-    const commonWords = [...originalWords].filter(word => issueWords.has(word));
-    const textSimilarity = commonWords.length / Math.max(originalWords.size, issueWords.size);
-    
-    // Combine keyword score and text similarity
-    const finalScore = (score * 0.7) + (textSimilarity * 0.3);
+    // Multi-factor similarity scoring
+    const similarity = calculateAdvancedSimilarity({
+      summary: originalSummary,
+      description: originalDescription,
+      fullText: originalText
+    }, {
+      summary: issueSummary,
+      description: issueDescription,
+      fullText: issueText
+    }, searchKeywords);
     
     return {
       key: issue.key,
       summary: issueSummary,
       description: issueDescription,
-      similarityScore: Math.round(finalScore * 100) / 100,
-      matchingKeywords: matchingKeywords,
+      similarityScore: Math.round(similarity.finalScore * 100) / 100,
+      matchingKeywords: similarity.matchingKeywords,
+      semanticScore: Math.round(similarity.semanticScore * 100) / 100,
+      keywordScore: Math.round(similarity.keywordScore * 100) / 100,
+      structuralScore: Math.round(similarity.structuralScore * 100) / 100,
+      confidence: similarity.confidence,
       status: issue.fields.status ? issue.fields.status.name : 'Unknown'
     };
   }).sort((a, b) => b.similarityScore - a.similarityScore);
+}
+
+// Advanced similarity calculation with multiple algorithms
+function calculateAdvancedSimilarity(original, candidate, searchKeywords) {
+  const result = {
+    keywordScore: 0,
+    semanticScore: 0,
+    structuralScore: 0,
+    finalScore: 0,
+    matchingKeywords: [],
+    confidence: 'low'
+  };
+  
+  // 1. Enhanced keyword matching with weights
+  result.keywordScore = calculateKeywordSimilarity(original, candidate, searchKeywords, result);
+  
+  // 2. Semantic similarity using text analysis
+  result.semanticScore = calculateSemanticSimilarity(original, candidate);
+  
+  // 3. Structural similarity (length, complexity, formatting)
+  result.structuralScore = calculateStructuralSimilarity(original, candidate);
+  
+  // 4. TF-IDF based similarity
+  const tfidfScore = calculateTFIDFSimilarity(original.fullText, candidate.fullText);
+  
+  // 5. Domain-specific technical similarity
+  const technicalScore = calculateTechnicalSimilarity(original, candidate);
+  
+  // Weighted combination of all scores
+  result.finalScore = (
+    result.keywordScore * 0.25 +     // Keyword matching
+    result.semanticScore * 0.30 +    // Semantic similarity
+    tfidfScore * 0.20 +              // TF-IDF
+    technicalScore * 0.15 +          // Technical terms
+    result.structuralScore * 0.10    // Structure
+  );
+  
+  // Determine confidence level
+  if (result.finalScore > 0.7 && result.matchingKeywords.length >= 3) {
+    result.confidence = 'high';
+  } else if (result.finalScore > 0.4 && result.matchingKeywords.length >= 2) {
+    result.confidence = 'medium';
+  } else {
+    result.confidence = 'low';
+  }
+  
+  return result;
+}
+
+// Enhanced keyword similarity with intelligent weighting
+function calculateKeywordSimilarity(original, candidate, searchKeywords, result) {
+  let score = 0;
+  const matchingKeywords = [];
+  
+  searchKeywords.forEach(keyword => {
+    const keywordRegex = new RegExp('\\b' + keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+    
+    const origSummaryMatches = (original.summary.match(keywordRegex) || []).length;
+    const origDescMatches = (original.description.match(keywordRegex) || []).length;
+    const candSummaryMatches = (candidate.summary.match(keywordRegex) || []).length;
+    const candDescMatches = (candidate.description.match(keywordRegex) || []).length;
+    
+    if ((origSummaryMatches > 0 || origDescMatches > 0) && (candSummaryMatches > 0 || candDescMatches > 0)) {
+      matchingKeywords.push(keyword);
+      
+      // Calculate contextual weight
+      let weight = 1;
+      if (keyword.includes(' ')) weight *= 2; // Phrases are more meaningful
+      if (keyword.length > 8) weight *= 1.5; // Longer terms are more specific
+      if (/^[A-Z]+$/.test(keyword)) weight *= 1.3; // Acronyms are important
+      
+      // Position-based scoring (summary matches worth more)
+      const summaryScore = Math.min(origSummaryMatches, candSummaryMatches) * 5 * weight;
+      const descScore = Math.min(origDescMatches, candDescMatches) * 2 * weight;
+      
+      score += summaryScore + descScore;
+    }
+  });
+  
+  result.matchingKeywords = matchingKeywords;
+  return Math.min(score / 20, 1); // Normalize to 0-1
+}
+
+// Semantic similarity using advanced text analysis
+function calculateSemanticSimilarity(original, candidate) {
+  // Sentence structure similarity
+  const origSentences = original.fullText.split(/[.!?]+/).filter(s => s.trim().length > 10);
+  const candSentences = candidate.fullText.split(/[.!?]+/).filter(s => s.trim().length > 10);
+  
+  let semanticScore = 0;
+  let bestMatches = 0;
+  
+  // Compare each sentence for semantic similarity
+  origSentences.forEach(origSent => {
+    let bestSentenceScore = 0;
+    
+    candSentences.forEach(candSent => {
+      const sentScore = calculateSentenceSimilarity(origSent.trim(), candSent.trim());
+      bestSentenceScore = Math.max(bestSentenceScore, sentScore);
+    });
+    
+    if (bestSentenceScore > 0.3) {
+      bestMatches++;
+      semanticScore += bestSentenceScore;
+    }
+  });
+  
+  return origSentences.length > 0 ? semanticScore / origSentences.length : 0;
+}
+
+// Calculate similarity between two sentences
+function calculateSentenceSimilarity(sent1, sent2) {
+  const words1 = new Set(sent1.toLowerCase().match(/\b[a-z0-9_-]{3,}\b/g) || []);
+  const words2 = new Set(sent2.toLowerCase().match(/\b[a-z0-9_-]{3,}\b/g) || []);
+  
+  if (words1.size === 0 || words2.size === 0) return 0;
+  
+  const intersection = new Set([...words1].filter(x => words2.has(x)));
+  const union = new Set([...words1, ...words2]);
+  
+  return intersection.size / union.size;
+}
+
+// Calculate structural similarity
+function calculateStructuralSimilarity(original, candidate) {
+  const origLen = original.fullText.length;
+  const candLen = candidate.fullText.length;
+  
+  // Length similarity (penalize very different lengths)
+  const lengthRatio = Math.min(origLen, candLen) / Math.max(origLen, candLen);
+  
+  // Complexity similarity (sentence count, word count)
+  const origWords = (original.fullText.match(/\b\w+\b/g) || []).length;
+  const candWords = (candidate.fullText.match(/\b\w+\b/g) || []).length;
+  const wordRatio = Math.min(origWords, candWords) / Math.max(origWords, candWords);
+  
+  return (lengthRatio + wordRatio) / 2;
+}
+
+// TF-IDF based similarity calculation
+function calculateTFIDFSimilarity(text1, text2) {
+  const words1 = (text1.match(/\b[a-z0-9_-]{3,}\b/g) || []);
+  const words2 = (text2.match(/\b[a-z0-9_-]{3,}\b/g) || []);
+  
+  const freq1 = {};
+  const freq2 = {};
+  
+  words1.forEach(word => freq1[word] = (freq1[word] || 0) + 1);
+  words2.forEach(word => freq2[word] = (freq2[word] || 0) + 1);
+  
+  const allWords = new Set([...words1, ...words2]);
+  let dotProduct = 0;
+  let norm1 = 0;
+  let norm2 = 0;
+  
+  allWords.forEach(word => {
+    const tf1 = freq1[word] || 0;
+    const tf2 = freq2[word] || 0;
+    
+    dotProduct += tf1 * tf2;
+    norm1 += tf1 * tf1;
+    norm2 += tf2 * tf2;
+  });
+  
+  if (norm1 === 0 || norm2 === 0) return 0;
+  
+  return dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2));
+}
+
+// Technical domain-specific similarity
+function calculateTechnicalSimilarity(original, candidate) {
+  const technicalPatterns = [
+    /\b\w+\.(js|py|java|cpp|c|html|css|php|rb|go|rs)\b/gi, // File extensions
+    /\b(error|exception|warning|info|debug)\s+\w+/gi,        // Log levels
+    /\b\d+\.\d+(\.\d+)?\b/gi,                               // Version numbers
+    /\b[A-Z]{2,}\b/g,                                        // Acronyms
+    /\b\w*Exception\b/gi,                                    // Exception types
+    /\bhttps?:\/\/\S+/gi,                                    // URLs
+    /\b\w+\.\w+\.\w+/gi                                     // Package names
+  ];
+  
+  let technicalScore = 0;
+  
+  technicalPatterns.forEach(pattern => {
+    const origMatches = (original.fullText.match(pattern) || []);
+    const candMatches = (candidate.fullText.match(pattern) || []);
+    
+    const commonMatches = origMatches.filter(match => 
+      candMatches.some(candMatch => candMatch.toLowerCase() === match.toLowerCase())
+    );
+    
+    if (commonMatches.length > 0) {
+      technicalScore += commonMatches.length / Math.max(origMatches.length, candMatches.length);
+    }
+  });
+  
+  return Math.min(technicalScore / technicalPatterns.length, 1);
+}
+
+// Enhanced fallback text similarity (keeping this as a utility function)
+function calculateEnhancedTextSimilarity(text1, text2) {
+  // Combine multiple similarity metrics
+  const jaccardSim = calculateJaccardSimilarity(text1, text2);
+  const cosineSim = calculateCosineSimilarity(text1, text2);
+  const levenshteinSim = calculateLevenshteinSimilarity(text1, text2);
+  
+  // Weighted combination
+  return (jaccardSim * 0.4) + (cosineSim * 0.4) + (levenshteinSim * 0.2);
+}
+
+// Jaccard similarity
+function calculateJaccardSimilarity(text1, text2) {
+  const words1 = new Set(text1.toLowerCase().match(/\b\w{3,}\b/g) || []);
+  const words2 = new Set(text2.toLowerCase().match(/\b\w{3,}\b/g) || []);
+  
+  const intersection = new Set([...words1].filter(x => words2.has(x)));
+  const union = new Set([...words1, ...words2]);
+  
+  return union.size > 0 ? intersection.size / union.size : 0;
+}
+
+// Cosine similarity using term frequency
+function calculateCosineSimilarity(text1, text2) {
+  const getTermFreq = (text) => {
+    const words = text.toLowerCase().match(/\b\w{3,}\b/g) || [];
+    const freq = {};
+    words.forEach(word => freq[word] = (freq[word] || 0) + 1);
+    return freq;
+  };
+  
+  const freq1 = getTermFreq(text1);
+  const freq2 = getTermFreq(text2);
+  const allWords = new Set([...Object.keys(freq1), ...Object.keys(freq2)]);
+  
+  let dotProduct = 0;
+  let norm1 = 0;
+  let norm2 = 0;
+  
+  allWords.forEach(word => {
+    const f1 = freq1[word] || 0;
+    const f2 = freq2[word] || 0;
+    dotProduct += f1 * f2;
+    norm1 += f1 * f1;
+    norm2 += f2 * f2;
+  });
+  
+  return (norm1 && norm2) ? dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2)) : 0;
+}
+
+// Normalized Levenshtein similarity
+function calculateLevenshteinSimilarity(text1, text2) {
+  const getLevenshteinDistance = (s1, s2) => {
+    const matrix = Array(s2.length + 1).fill().map(() => Array(s1.length + 1).fill(0));
+    
+    for (let i = 0; i <= s1.length; i++) matrix[0][i] = i;
+    for (let j = 0; j <= s2.length; j++) matrix[j][0] = j;
+    
+    for (let j = 1; j <= s2.length; j++) {
+      for (let i = 1; i <= s1.length; i++) {
+        if (s1[i - 1] === s2[j - 1]) {
+          matrix[j][i] = matrix[j - 1][i - 1];
+        } else {
+          matrix[j][i] = Math.min(
+            matrix[j - 1][i - 1] + 1,
+            matrix[j][i - 1] + 1,
+            matrix[j - 1][i] + 1
+          );
+        }
+      }
+    }
+    
+    return matrix[s2.length][s1.length];
+  };
+  
+  const maxLen = Math.max(text1.length, text2.length);
+  if (maxLen === 0) return 1;
+  
+  const distance = getLevenshteinDistance(text1.substring(0, 200), text2.substring(0, 200));
+  return 1 - (distance / Math.min(200, maxLen));
 }
 
 // Start server
